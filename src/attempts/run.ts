@@ -1,11 +1,20 @@
-import { question, type Exercise, type Release } from '../graph/model.ts'
-import { gradeAnswer, type Grade } from '../grading/grade.ts'
+import { question, type Exercise, type NodeId, type Question, type Release } from '../graph/model.ts'
+import { grade, gradeOrder, type Grade, type OrderGrade, type TextGrade } from '../grading/grade.ts'
 
-export interface Step extends Grade {
+export interface TextStep extends TextGrade {
   nodeId: string
+  kind: 'text'
   answer: string
   answeredAt: string
 }
+
+export interface OrderStep extends OrderGrade {
+  nodeId: string
+  kind: 'order'
+  answeredAt: string
+}
+
+export type Step = TextStep | OrderStep
 
 export interface Attempt {
   id: string
@@ -22,14 +31,11 @@ export function begin(exercise: Exercise, releaseId: string | null, now = new Da
   return { id, releaseId, startedAt: now, finishedAt: null, currentNodeId: entry.id, steps: [] }
 }
 
-export function answer(attempt: Attempt, exercise: Exercise, value: string, now = new Date().toISOString()): Attempt {
-  if (attempt.finishedAt !== null || attempt.currentNodeId === null) throw new Error('练习已完成。')
-  if (!value.trim()) throw new Error('请输入答案。')
-  const current = question(exercise, attempt.currentNodeId)
-  const step = { ...gradeAnswer(current, value), nodeId: current.id, answer: value, answeredAt: now }
-  const steps = [...attempt.steps, step]
-  if (step.next !== null) {
-    const next = question(exercise, step.next)
+/** 分支推进的共同校验：不能回到已完成题，目标题的全部先修必须已经完成。 */
+function advance(attempt: Attempt, exercise: Exercise, node: Question, grade: Grade, now: string): Attempt {
+  const steps = [...attempt.steps, { ...grade, nodeId: node.id, answeredAt: now } as Step]
+  if (grade.next !== null) {
+    const next = question(exercise, grade.next)
     const done = new Set(steps.map((entry) => entry.nodeId))
     if (done.has(next.id)) throw new Error('分支回到了已完成的题目。')
     const missing = next.prerequisites.filter((id) => !done.has(id))
@@ -37,7 +43,22 @@ export function answer(attempt: Attempt, exercise: Exercise, value: string, now 
       throw new Error('无法进入“' + next.title + '”，尚未完成' + missing.map((id) => '“' + question(exercise, id).title + '”').join('、') + '。')
     }
   }
-  return { ...attempt, steps, currentNodeId: step.next, finishedAt: step.next === null ? now : null }
+  return { ...attempt, steps, currentNodeId: grade.next, finishedAt: grade.next === null ? now : null }
+}
+
+export function answer(attempt: Attempt, exercise: Exercise, value: string, now = new Date().toISOString()): Attempt {
+  if (attempt.finishedAt !== null || attempt.currentNodeId === null) throw new Error('练习已完成。')
+  if (!value.trim()) throw new Error('请输入答案。')
+  const current = question(exercise, attempt.currentNodeId)
+  if (current.kind !== 'text') throw new Error('当前题目是排序题，请提交步骤顺序。')
+  return advance(attempt, exercise, current, grade(current, value), now)
+}
+
+export function submitOrder(attempt: Attempt, exercise: Exercise, order: NodeId[], now = new Date().toISOString()): Attempt {
+  if (attempt.finishedAt !== null || attempt.currentNodeId === null) throw new Error('练习已完成。')
+  const current = question(exercise, attempt.currentNodeId)
+  if (current.kind !== 'order') throw new Error('当前题目不是排序题。')
+  return advance(attempt, exercise, current, gradeOrder(current, order), now)
 }
 
 export function total(attempt: Attempt): number {

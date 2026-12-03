@@ -1,4 +1,5 @@
 import { normalizeAnswer } from '../grading/grade.ts'
+import { hasConstraintCycle } from '../ordering/evaluate.ts'
 import { routes, type Exercise, type NodeId, type Question } from './model.ts'
 
 export function checkExercise(exercise: Exercise): string[] {
@@ -16,22 +17,10 @@ export function checkExercise(exercise: Exercise): string[] {
     for (const id of prerequisiteIds) {
       if (id === node.id || !nodes.has(id)) issues.add(name + '有无效先修。')
     }
-    const aliases = new Map<string, string>()
-    const outcomeIds = new Set<string>()
-    for (const rule of routes(node)) {
-      if (outcomeIds.has(rule.id)) issues.add(name + '有重复的答案类别 ID。')
-      outcomeIds.add(rule.id)
-      if (!rule.label.trim()) issues.add(name + '有未命名的答案类别。')
-      if (!Number.isInteger(rule.points) || rule.points < 0 || rule.points > 100) {
-        issues.add(name + '的分数须为 0 至 100 的整数。')
-      }
-      if (rule.next !== null && !nodes.has(rule.next)) issues.add(name + '的分支目标不存在。')
-      if (rule !== node.fallback && !rule.aliases.length) issues.add(name + '的答案类别需要至少一个等价答案。')
-      for (const alias of rule.aliases.map(normalizeAnswer)) {
-        if (!alias) issues.add(name + '有空的等价答案。')
-        if (aliases.has(alias) && aliases.get(alias) !== rule.id) issues.add(name + '的答案“' + alias + '”命中多个类别。')
-        aliases.set(alias, rule.id)
-      }
+    if (node.kind === 'text') {
+      checkTextNode(node, name, nodes, issues)
+    } else {
+      checkOrderNode(node, name, nodes, issues)
     }
   }
 
@@ -82,4 +71,56 @@ export function checkExercise(exercise: Exercise): string[] {
     }
   }
   return [...issues]
+}
+
+function checkTextNode(
+  node: Extract<Question, { kind: 'text' }>, name: string, nodes: Map<NodeId, Question>, issues: Set<string>,
+) {
+  const aliases = new Map<string, string>()
+  const outcomeIds = new Set<string>()
+  for (const rule of routes(node)) {
+    if (outcomeIds.has(rule.id)) issues.add(name + '有重复的答案类别 ID。')
+    outcomeIds.add(rule.id)
+    if (!rule.label.trim()) issues.add(name + '有未命名的答案类别。')
+    if (!Number.isInteger(rule.points) || rule.points < 0 || rule.points > 100) {
+      issues.add(name + '的分数须为 0 至 100 的整数。')
+    }
+    if (rule.next !== null && !nodes.has(rule.next)) issues.add(name + '的分支目标不存在。')
+    if (rule !== node.fallback && !rule.aliases.length) issues.add(name + '的答案类别需要至少一个等价答案。')
+    for (const alias of rule.aliases.map(normalizeAnswer)) {
+      if (!alias) issues.add(name + '有空的等价答案。')
+      if (aliases.has(alias) && aliases.get(alias) !== rule.id) issues.add(name + '的答案“' + alias + '”命中多个类别。')
+      aliases.set(alias, rule.id)
+    }
+  }
+}
+
+function checkOrderNode(
+  node: Extract<Question, { kind: 'order' }>, name: string, nodes: Map<NodeId, Question>, issues: Set<string>,
+) {
+  if (node.steps.length < 2) issues.add(name + '至少需要两个可排序步骤。')
+  const stepIds = new Set<string>()
+  for (const step of node.steps) {
+    if (stepIds.has(step.id)) issues.add(name + '有重复的步骤 ID。')
+    stepIds.add(step.id)
+    if (!step.label.trim()) issues.add(name + '有未命名的步骤。')
+  }
+  const constraintIds = new Set<string>()
+  for (const constraint of node.constraints) {
+    if (constraintIds.has(constraint.id)) issues.add(name + '有重复的先后关系 ID。')
+    constraintIds.add(constraint.id)
+    if (constraint.before === constraint.after || !stepIds.has(constraint.before) || !stepIds.has(constraint.after)) {
+      issues.add(name + '有无效的先后关系。')
+    }
+  }
+  if (node.constraints.some((constraint) => stepIds.has(constraint.before) && stepIds.has(constraint.after)) && hasConstraintCycle(node)) {
+    issues.add(name + '的先后关系存在循环，不存在可排对的顺序。')
+  }
+  for (const rule of routes(node)) {
+    if (!rule.label.trim()) issues.add(name + '有未命名的结果类别。')
+    if (!Number.isInteger(rule.points) || rule.points < 0 || rule.points > 100) {
+      issues.add(name + '的分数须为 0 至 100 的整数。')
+    }
+    if (rule.next !== null && !nodes.has(rule.next)) issues.add(name + '的分支目标不存在。')
+  }
 }

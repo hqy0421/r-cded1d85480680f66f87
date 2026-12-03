@@ -1,7 +1,7 @@
-import { replay, total, type Attempt } from '../attempts/run.ts'
-import type { Release } from '../graph/model.ts'
-import { renderGrade } from '../learner/session.ts'
-import { button, el, errorText, formatTime, status } from '../ui.ts'
+import { replay, total, type Attempt, type OrderStep, type Step, type TextStep } from '../attempts/run.ts'
+import type { OrderQuestion, Release } from '../graph/model.ts'
+import { renderEvaluationNote } from '../learner/session.ts'
+import { button, el, formatTime, status } from '../ui.ts'
 
 interface LibraryOptions {
   releases: Release[]
@@ -19,7 +19,7 @@ export function renderLibrary({ releases, attempts, publish, start, resume }: Li
     const control = button(wording, () => {
       for (const other of pendingControls) other.disabled = true
       error.textContent = ''
-      void fn().catch((issue) => { error.textContent = errorText(issue) }).finally(() => {
+      void fn().catch((issue) => { error.textContent = issue instanceof Error ? issue.message : String(issue) }).finally(() => {
         for (const other of pendingControls) other.disabled = false
       })
     }, css)
@@ -80,12 +80,42 @@ function renderReplay(attempt: Attempt, release: Release) {
   const timeline = el('ol', 'timeline')
   for (const step of steps) {
     const row = el('li')
-    row.append(el('h4', '', step.question.title), el('p', 'prompt', step.question.prompt),
-      el('p', '', '作答 · ' + step.answer), renderGrade(step),
-      el('p', 'secondary', '答题时间 · ' + formatTime(step.answeredAt)),
-      el('p', 'secondary', step.destination ? '进入 · ' + step.destination : '结束练习'))
+    row.append(el('h4', '', step.question.title), el('p', 'prompt', step.question.prompt))
+    if (step.kind === 'text') row.append(renderTextReplay(step))
+    else row.append(renderOrderReplay(step, step.question as OrderQuestion))
+    row.append(
+      el('p', 'secondary', '作答时间 · ' + formatTime(step.answeredAt)),
+      el('p', 'secondary', step.destination ? '进入 · ' + step.destination : '结束练习'),
+    )
     timeline.append(row)
   }
   panel.append(timeline, el('p', 'score', '累计 ' + total(attempt) + ' 分'))
   return panel
+}
+
+function renderTextReplay(step: TextStep) {
+  const block = el('div')
+  block.append(el('p', '', '作答 · ' + step.answer), renderGradeLine(step))
+  return block
+}
+
+function renderOrderReplay(step: OrderStep, node: OrderQuestion) {
+  const block = el('div', 'replay-order')
+  const nameOf = (id: string) => node.steps.find((item) => item.id === id)?.label ?? id
+  const submitted = el('ol', 'submitted-order')
+  step.submitted.forEach((id, index) => {
+    const row = el('li', 'order-row')
+    row.append(el('span', 'order-index', String(index + 1)), el('span', 'order-label', nameOf(id)))
+    submitted.append(row)
+  })
+  block.append(el('p', '', '提交的顺序（共 ' + step.submitted.length + ' 项，题目要求 ' + node.steps.length + ' 项）'), submitted)
+  block.append(renderGradeLine(step), renderEvaluationNote(step, node))
+  return block
+}
+
+function renderGradeLine(step: Step) {
+  const feedback = el('div', 'feedback')
+  feedback.append(el('strong', '', step.label + ' · ' + step.points + ' 分'))
+  if (step.feedback) feedback.append(el('p', '', step.feedback))
+  return feedback
 }
